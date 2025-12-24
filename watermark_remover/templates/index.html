@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 图片去水印工具</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; background: #f4f4f4; padding: 20px; }
+        .container { max-width: 1000px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .canvas-wrapper { position: relative; display: inline-block; border: 1px solid #ccc; margin-top: 10px; }
+        canvas { display: block; cursor: crosshair; }
+        .controls { margin: 20px 0; }
+        button { padding: 10px 20px; font-size: 16px; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 4px; margin: 5px; }
+        button:hover { background: #0056b3; }
+        button.secondary { background: #6c757d; }
+        input[type="range"] { vertical-align: middle; }
+        #resultImg { max-width: 100%; display: none; margin-top: 20px; border: 2px solid #28a745; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>图片去水印工具</h1>
+    <p>1. 上传图片 -> 2. 涂抹水印区域 -> 3. 点击去除</p>
+    
+    <div class="controls">
+        <input type="file" id="uploadInput" accept="image/*">
+        <br><br>
+        <label>笔刷大小: <span id="brushSizeVal">20</span></label>
+        <input type="range" id="brushSize" min="5" max="50" value="20">
+        <button class="secondary" onclick="clearMask()">重置涂抹</button>
+        <button onclick="processImage()">✨ 开始去水印</button>
+    </div>
+
+    <!-- 画布区域 -->
+    <div class="canvas-wrapper" id="canvasWrapper" style="display:none;">
+        <!-- 底层显示原图 -->
+        <canvas id="imageCanvas"></canvas> 
+    </div>
+
+    <!-- 结果展示 -->
+    <h3>处理结果：</h3>
+    <img id="resultImg" alt="处理后的图片">
+</div>
+
+<script>
+    const uploadInput = document.getElementById('uploadInput');
+    const imageCanvas = document.getElementById('imageCanvas');
+    const ctx = imageCanvas.getContext('2d');
+    const brushSizeInput = document.getElementById('brushSize');
+    const brushSizeVal = document.getElementById('brushSizeVal');
+    const resultImg = document.getElementById('resultImg');
+    const canvasWrapper = document.getElementById('canvasWrapper');
+
+    let isDrawing = false;
+    let originalImage = new Image();
+    
+    // 我们需要两个Canvas：一个显示给用户看（原图+红色涂抹），一个在后台生成纯黑白蒙版
+    let maskCanvas = document.createElement('canvas');
+    let maskCtx = maskCanvas.getContext('2d');
+
+    // 监听笔刷大小变化
+    brushSizeInput.oninput = () => brushSizeVal.innerText = brushSizeInput.value;
+
+    // 上传图片处理
+    uploadInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            originalImage.src = event.target.result;
+            originalImage.onload = () => {
+                // 设置画布尺寸
+                imageCanvas.width = originalImage.width;
+                imageCanvas.height = originalImage.height;
+                maskCanvas.width = originalImage.width;
+                maskCanvas.height = originalImage.height;
+                
+                canvasWrapper.style.display = 'inline-block';
+                resultImg.style.display = 'none';
+
+                drawBaseImage();
+                initMask();
+            }
+        };
+        reader.readAsDataURL(file);
+    });
+
+    function drawBaseImage() {
+        ctx.drawImage(originalImage, 0, 0);
+    }
+
+    function initMask() {
+        // 蒙版初始化为黑色背景
+        maskCtx.fillStyle = "black";
+        maskCtx.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
+    }
+
+    // 绘图逻辑
+    imageCanvas.addEventListener('mousedown', startDrawing);
+    imageCanvas.addEventListener('mousemove', draw);
+    imageCanvas.addEventListener('mouseup', stopDrawing);
+    imageCanvas.addEventListener('mouseout', stopDrawing);
+
+    function startDrawing(e) {
+        isDrawing = true;
+        draw(e);
+    }
+
+    function draw(e) {
+        if (!isDrawing) return;
+        
+        const rect = imageCanvas.getBoundingClientRect();
+        // 计算鼠标在Canvas中的实际坐标（考虑缩放）
+        const scaleX = imageCanvas.width / rect.width;
+        const scaleY = imageCanvas.height / rect.height;
+        const x = (e.clientX - rect.left) * scaleX;
+        const y = (e.clientY - rect.top) * scaleY;
+        const size = brushSizeInput.value;
+
+        // 1. 在用户界面画半透明红色，表示选中区域
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = size;
+        ctx.strokeStyle = 'rgba(255, 0, 0, 0.5)'; // 红色半透明
+        ctx.beginPath();
+        ctx.moveTo(x, y); // 简单点按也生效
+        ctx.lineTo(x, y);
+        ctx.stroke();
+
+        // 2. 在后台蒙版画纯白色
+        maskCtx.lineCap = 'round';
+        maskCtx.lineJoin = 'round';
+        maskCtx.lineWidth = size;
+        maskCtx.strokeStyle = 'white';
+        maskCtx.beginPath();
+        maskCtx.moveTo(x, y);
+        maskCtx.lineTo(x, y);
+        maskCtx.stroke();
+    }
+
+    function stopDrawing() {
+        isDrawing = false;
+        ctx.beginPath(); // 重置路径
+        maskCtx.beginPath();
+    }
+
+    function clearMask() {
+        drawBaseImage(); // 重绘原图覆盖红色痕迹
+        initMask();      // 重置蒙版为全黑
+    }
+
+    async function processImage() {
+        if (!originalImage.src) {
+            alert("请先上传图片");
+            return;
+        }
+
+        const btn = document.querySelector('button[onclick="processImage()"]');
+        btn.innerText = "处理中...";
+        btn.disabled = true;
+
+        // 获取原图和蒙版的Base64
+        const imageBase64 = imageCanvas.toDataURL('image/jpeg');
+        const maskBase64 = maskCanvas.toDataURL('image/png'); // 蒙版用png保证不失真
+
+        try {
+            const response = await fetch('/process', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ image: imageBase64, mask: maskBase64 })
+            });
+
+            const data = await response.json();
+            
+            if (data.result) {
+                resultImg.src = data.result;
+                resultImg.style.display = 'block';
+            } else {
+                alert("处理失败: " + (data.error || "未知错误"));
+            }
+        } catch (error) {
+            console.error(error);
+            alert("网络错误");
+        } finally {
+            btn.innerText = "✨ 开始去水印";
+            btn.disabled = false;
+        }
+    }
+</script>
+</body>
+</html>
